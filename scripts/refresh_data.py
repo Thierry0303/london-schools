@@ -1178,19 +1178,32 @@ def parse_ks2_csv(content):
         print(f"  KS2 parse: no URN column found. Columns: {list(df.columns[:20])}")
         return {}
 
+    # EES publishes the level alongside year-on-year change and progress columns
+    # whose names also contain "expected" / "higher" (e.g. a *_change variant).
+    # A loose substring match can select one of those, and a change column is
+    # legitimately negative, so reject them before matching. This mirrors the
+    # KS4 selectors below, which try an exact column name first.
+    NOT_A_LEVEL = ("change", "diff", "progress", "trend", "since", "delta",
+                   "_ch_", "_pp", "percentage_point")
+
+    cols = [c for c in df.columns if not any(t in c for t in NOT_A_LEVEL)]
     expected_col = (
-        next((c for c in df.columns if "expected" in c and "rwm" in c), None)
-        or next((c for c in df.columns if "expected" in c and "rw" in c), None)
-        or next((c for c in df.columns if "expected" in c and "reading" in c), None)
-        or next((c for c in df.columns if "expected" in c and "standard" in c), None)
-        or next((c for c in df.columns if "pt_met_expected" in c or "pct_expected" in c), None)
+        next((c for c in cols if c == "pt_rwm_met_expected_standard"), None)
+        or next((c for c in cols if c == "pt_rwm_exp"), None)
+        or next((c for c in cols if "expected" in c and "rwm" in c), None)
+        or next((c for c in cols if "expected" in c and "rw" in c), None)
+        or next((c for c in cols if "expected" in c and "reading" in c), None)
+        or next((c for c in cols if "expected" in c and "standard" in c), None)
+        or next((c for c in cols if "pt_met_expected" in c or "pct_expected" in c), None)
     )
     higher_col = (
-        next((c for c in df.columns if "higher" in c and "rwm" in c), None)
-        or next((c for c in df.columns if "higher" in c and "rw" in c), None)
-        or next((c for c in df.columns if "higher" in c and "reading" in c), None)
-        or next((c for c in df.columns if "higher" in c and "standard" in c), None)
-        or next((c for c in df.columns if "pt_achieved_higher" in c or "pct_higher" in c), None)
+        next((c for c in cols if c == "pt_rwm_met_higher_standard"), None)
+        or next((c for c in cols if c == "pt_rwm_high"), None)
+        or next((c for c in cols if "higher" in c and "rwm" in c), None)
+        or next((c for c in cols if "higher" in c and "rw" in c), None)
+        or next((c for c in cols if "higher" in c and "reading" in c), None)
+        or next((c for c in cols if "higher" in c and "standard" in c), None)
+        or next((c for c in cols if "pt_achieved_higher" in c or "pct_higher" in c), None)
     )
     print(f"  KS2 parse: urn={urn_col} expected={expected_col} higher={higher_col} rows={len(df)}")
 
@@ -1203,10 +1216,15 @@ def parse_ks2_csv(content):
         if urn <= 0:
             continue
         mapping[urn] = {
-            "ks2_expected_pct": _safe_float(row.get(expected_col)),
-            "ks2_higher_pct":   _safe_float(row.get(higher_col)),
+            "ks2_expected_pct": _safe_pct(row.get(expected_col), "ks2_expected_pct"),
+            "ks2_higher_pct":   _safe_pct(row.get(higher_col), "ks2_higher_pct"),
         }
 
+    for field, vals in sorted(_safe_pct.rejected.items()):
+        if field.startswith("ks2_"):
+            print(f"  KS2 WARNING: {len(vals):,} {field} values outside 0-100 "
+                  f"dropped (min {min(vals)}, max {max(vals)}) — "
+                  f"check the selected column is a level, not a change")
     print(f"  KS2 results: {len(mapping):,} schools")
     return mapping
 
@@ -1340,8 +1358,8 @@ def parse_ks4_csv(content):
             continue
         mapping[urn] = {
             "ks4_att8":       _safe_float(row.get(att8_col)),
-            "ks4_grade5_em":  _safe_float(row.get(grade5_col)),
-            "ks4_grade4_em":  _safe_float(row.get(grade4_col)),
+            "ks4_grade5_em":  _safe_pct(row.get(grade5_col), "ks4_grade5_em"),
+            "ks4_grade4_em":  _safe_pct(row.get(grade4_col), "ks4_grade4_em"),
             "ks4_pupils":     _safe_int(row.get(pupils_col)),
         }
 
@@ -2053,6 +2071,28 @@ def _safe_float(val, decimals=1):
         return round(f, decimals)
     except (ValueError, TypeError):
         return None
+
+
+def _safe_pct(val, field="", decimals=1):
+    """
+    Parse a percentage that must lie in 0-100.
+
+    Out-of-range values are dropped rather than stored. A change/difference or
+    progress column picked up by a loose column match yields values such as
+    -19.0, which are indistinguishable from a real rate once written, and which
+    render straight onto the school page. Returning None keeps the previous
+    refresh's value in place and makes the miss visible in the run log.
+    """
+    f = _safe_float(val, decimals)
+    if f is None:
+        return None
+    if not (0.0 <= f <= 100.0):
+        _safe_pct.rejected.setdefault(field, []).append(f)
+        return None
+    return f
+
+
+_safe_pct.rejected = {}
 
 
 def _safe_int(val):

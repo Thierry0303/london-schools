@@ -83,7 +83,9 @@ def check(schools):
         critical.append((f"{len(unsourced)} agent values have no source URL", unsourced[:5]))
 
     # Percentages out of range
-    pct_fields = ["ks2_expected_pct", "ks4_grade5_em", "ks4_grade4_em"]
+    # ks2_higher_pct was absent from this list, so its out-of-range values were
+    # never checked. It is populated from the same CSV row as ks2_expected_pct.
+    pct_fields = ["ks2_expected_pct", "ks2_higher_pct", "ks4_grade5_em", "ks4_grade4_em"]
     bad_pct = []
     for x in schools:
         for f in pct_fields:

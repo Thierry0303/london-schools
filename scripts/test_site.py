@@ -250,6 +250,29 @@ if pathlib.Path("robots.txt").exists():
 else:
     fail("robots.txt not found")
 
+# ── KS2 percentage regression ─────────────────────────────────
+# Guards the bug where a loose column match in refresh_data.py selected an
+# EES year-on-year *change* column instead of the level column, writing
+# negative "percentages" that rendered straight onto 638 school pages and
+# into their structured data.
+section("KS2 PERCENTAGE RANGE")
+
+_pct_fields = ["ks2_expected_pct", "ks2_higher_pct", "ks4_grade5_em", "ks4_grade4_em"]
+_out_of_range = {}
+for _s in schools:
+    for _f in _pct_fields:
+        _v = _s.get(_f)
+        if isinstance(_v, (int, float)) and not (0 <= _v <= 100):
+            _out_of_range.setdefault(_f, []).append((_s.get("name"), _v))
+
+if _out_of_range:
+    for _f, _bad in sorted(_out_of_range.items()):
+        fail(f"{_f}: {len(_bad)} values outside 0-100 "
+             f"(e.g. {_bad[0][0]} = {_bad[0][1]}) — a change or progress "
+             f"column was probably selected instead of the level")
+else:
+    ok(f"all {len(_pct_fields)} percentage fields within 0-100")
+
 # ── Summary ───────────────────────────────────────────────────
 section("SUMMARY")
 total = PASS + FAIL
